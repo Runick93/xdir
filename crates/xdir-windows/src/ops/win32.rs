@@ -111,7 +111,9 @@ fn run(hwnd: HWND, op: Op) -> Result<OpResult> {
             focus = path.parent().map(|p| p.join(new_name));
         }
         Op::NewFolder { parent } => {
-            flags |= FOF_RENAMEONCOLLISION;
+            // Sin `FOF_NOERRORUI` el Shell muestra su propio cartel si falla (issue #72: con el
+            // acceso controlado a carpetas, «no se encontró el elemento») y la da por cancelada.
+            flags |= FOF_RENAMEONCOLLISION | FOF_NOERRORUI;
             rename_after = true;
             unsafe {
                 fo.NewItem(&item(parent)?, FILE_ATTRIBUTE_DIRECTORY.0, w!("Nueva carpeta"), PCWSTR::null(), None)?;
@@ -119,7 +121,7 @@ fn run(hwnd: HWND, op: Op) -> Result<OpResult> {
         }
         Op::NewFile { parent } => {
             // Con FOF_RENAMEONCOLLISION el Shell lo llama «Nuevo documento de texto (2).txt» si ya existe.
-            flags |= FOF_RENAMEONCOLLISION;
+            flags |= FOF_RENAMEONCOLLISION | FOF_NOERRORUI;
             rename_after = true;
             unsafe {
                 fo.NewItem(&item(parent)?, FILE_ATTRIBUTE_NORMAL.0, w!("Nuevo documento de texto.txt"), PCWSTR::null(), None)?;
@@ -138,6 +140,14 @@ fn run(hwnd: HWND, op: Op) -> Result<OpResult> {
             && !aborted
         {
             return Err(e);
+        }
+        // Con `FOF_NOERRORUI` un elemento que falla no muestra nada y solo deja «abortado»; el
+        // motivo llega en `Post*Item` (lo anota el `Recorder`). Sin uno, el usuario canceló.
+        if aborted
+            && flags.0 & FOF_NOERRORUI.0 != 0
+            && let Some(hr) = recorder_failure(&recorder).filter(|hr| !is_cancel(*hr))
+        {
+            return Err(windows::core::Error::from_hresult(hr));
         }
     }
 
@@ -490,6 +500,29 @@ mod tests {
         assert_eq!(op_error(&op, &denied).2, None);
         drop(_open);
         assert_eq!(op_error(&op, &sharing).2, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// «Carpeta nueva» donde Windows no deja crear nada (issue #72: el acceso controlado a carpetas
+    /// da «no se encuentra»; acá, un permiso denegado): `run` devuelve el error del Shell en vez de
+    /// mostrar su cartel (que con el padre redirigido decía «Documentos ya no está en C:\Documentos»)
+    /// y dar la operación por cancelada, así `op_error` arma el aviso de xdir.
+    #[test]
+    fn new_folder_where_windows_refuses_returns_the_error() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+        let dir = std::env::temp_dir().join(format!("xdir-win-deny-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let icacls = |args: &[&str]| assert!(std::process::Command::new("icacls").arg(&dir).args(args).output().unwrap().status.success());
+        // Todos (S-1-1-0): sin crear archivos ni subcarpetas.
+        icacls(&["/deny", "*S-1-1-0:(WD,AD)"]);
+        let r = run(HWND::default(), Op::NewFolder { parent: dir.clone() });
+        icacls(&["/remove:d", "*S-1-1-0"]);
+        let e = r.err().expect("Windows no dejó crear la carpeta");
+        assert_eq!(e.code().0 as u32, 0x8007_0005, "{e:?}");
+        assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

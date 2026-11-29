@@ -521,7 +521,10 @@ mod tests {
         let r = run(HWND::default(), Op::NewFolder { parent: dir.clone() });
         icacls(&["/remove:d", "*S-1-1-0"]);
         let e = r.err().expect("Windows no dejó crear la carpeta");
-        assert_eq!(e.code().0 as u32, 0x8007_0005, "{e:?}");
+        // El Shell lo da como COPYENGINE_E_ACCESS_DENIED_DEST (0x80270022), no 0x80070005.
+        assert_eq!(super::super::errors::hr_kind(e.code().0 as u32, ""), ErrKind::Denied, "{e:?}");
+        let (notice, _, _) = op_error(&Op::NewFolder { parent: dir.clone() }, &e);
+        assert!(notice.contains("No tenés permiso"), "{notice}");
         assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -2,6 +2,9 @@
 
 ## Sin publicar
 
+### Arreglos
+- **Windows: «Carpeta nueva» o «Archivo nuevo» donde Windows no deja escribir** (por ejemplo, en Documentos con el acceso controlado a carpetas de Seguridad de Windows) ya no muestra el cartel engañoso de Windows («No se encontró el elemento… ya no está ubicado en C:\Documentos»). Ahora sale el aviso de xdir, que dice qué pasó y cómo permitir xdir en el acceso controlado a carpetas.
+
 ## 0.2.6 — 2026-11-23
 
 ### Nuevo
